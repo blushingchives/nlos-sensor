@@ -23,10 +23,13 @@ bool motionHistory[50] = {false};
 int historyIndex = 0;
 const int MOTION_THRESHOLD_PERCENT = 66;  // 66% threshold for status change
 bool currentStatus = false;  // Current motion status (false = stationary, true = motion)
-
+bool ledToggle = true;
+const int ledTogglePin = 3;
 void  setup(){
   Serial.println("Starting...");
   randomSeed(analogRead(0));
+
+  pinMode(ledTogglePin, OUTPUT);
   pinMode(ledPin, OUTPUT);
   Serial.begin(9600);
 
@@ -114,6 +117,13 @@ void  setup(){
 }
 
 void  loop(){
+  if (ledToggle) {
+    digitalWrite(ledTogglePin, HIGH);
+  }else{
+    digitalWrite(ledTogglePin, LOW);
+  }
+  ledToggle = !ledToggle;
+
   Wire.beginTransmission(MPUPin);
   Wire.write(0x3B);
   Wire.endTransmission(false);
