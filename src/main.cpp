@@ -9,14 +9,15 @@ WiFiClient wifi; // Use WiFiClient for HTTP, WiFiSSLClient for HTTPS
  HttpClient client = HttpClient(wifi, SERVER_ADDRESS, PORT);
 
 const int MPUPin = 104;
-int16_t AcX,AcY,AcZ,Tmp,GyX,GyY,GyZ;
-int16_t lastAcX,lastAcY,lastAcZ,lastGyX,lastGyY,lastGyZ;
+long AcX,AcY,AcZ,Tmp,GyX,GyY,GyZ;
+long lastAcX,lastAcY,lastAcZ,lastGyX,lastGyY,lastGyZ;
+long baselineAcX = 0, baselineAcY = 0, baselineAcZ = 0, baselineGyX = 0, baselineGyY = 0, baselineGyZ = 0;
 
 // Motion detection thresholds
 const int ACCEL_THRESHOLD = 150;  // Accelerometer change threshold
 const int GYRO_THRESHOLD = 1000;   // Gyroscope change threshold
 
-const int ledPin = 2;   // The pin the LED is connected to
+const int redLedPin = 2;   // The pin the LED is connected to
 
 // Track last 50 motion detections
 bool motionHistory[50] = {false};
@@ -24,13 +25,15 @@ int historyIndex = 0;
 const int MOTION_THRESHOLD_PERCENT = 66;  // 66% threshold for status change
 bool currentStatus = false;  // Current motion status (false = stationary, true = motion)
 bool ledToggle = true;
-const int ledTogglePin = 3;
+const int greenLedPin = 3;
+
+
 void  setup(){
   Serial.println("Starting...");
   randomSeed(analogRead(0));
 
-  pinMode(ledTogglePin, OUTPUT);
-  pinMode(ledPin, OUTPUT);
+  pinMode(greenLedPin, OUTPUT);
+  pinMode(redLedPin, OUTPUT);
   Serial.begin(9600);
 
   Serial.println("Connecting to WiFi...");
@@ -109,7 +112,75 @@ void  setup(){
     lastGyY=Wire.read()<<8|Wire.read();
     lastGyZ=Wire.read()<<8|Wire.read();
 
+    Serial.print("\n=== Building Baseline ===\n");
+    delay(2000);
+
+    int i = 0;
+    const int numIter = 25;
+    while (i < numIter) {
+      Serial.print(".");
+
+      if (ledToggle) {
+        digitalWrite(greenLedPin, HIGH);
+      }else{
+        digitalWrite(greenLedPin, LOW);
+      }
+      ledToggle = !ledToggle;
+
+      Wire.beginTransmission(MPUPin);
+      Wire.write(0x3B);
+      Wire.endTransmission(false);
+      Wire.requestFrom(MPUPin,14,true);
+      baselineAcX += Wire.read()<<8|Wire.read();
+      baselineAcY += Wire.read()<<8|Wire.read();
+      baselineAcZ += Wire.read()<<8|Wire.read();
+      Tmp=Wire.read()<<8|Wire.read();
+      baselineGyX += Wire.read()<<8|Wire.read();
+      baselineGyY += Wire.read()<<8|Wire.read();
+      baselineGyZ += Wire.read()<<8|Wire.read();
+
+      i++;
+
+      delay(200);
+    }
+
+    baselineAcX /= i;
+    baselineAcY /= i;
+    baselineAcZ /= i;
+    baselineGyX /= i;
+    baselineGyX /= i;
+    baselineGyX /= i;
+
+    // Display sensor values
+    Serial.print("\nAccel: X="); Serial.print(baselineAcX);
+    Serial.print(" Y="); Serial.print(baselineAcY);
+    Serial.print(" Z="); Serial.print(baselineAcZ);
+    Serial.print("\n");
+
+    // Create JSON document
+    JsonDocument doc;
+    String rand = String(random());
+    // Add sensor data to JSON
+    doc["sensor_id"] = SENSOR_ID;
+    doc["event_id"] = String(random());
+
+    // Serialize JSON to string
+    String jsonPayload;
+    serializeJson(doc, jsonPayload);
+
+    client.beginRequest();
+    client.post("/flush"); // Replace with your actual endpoint
+    client.sendHeader("Content-Type", "application/json");
+    client.sendHeader("Content-Length", jsonPayload.length());
+    client.beginBody();
+    client.print(jsonPayload);
+    client.endRequest();
+
+    // Read the response
+    int statusCode = client.responseStatusCode();
+
     Serial.println("\n=== Motion Detection Active ===\n");
+    digitalWrite(greenLedPin, HIGH);
   } else {
     Serial.println("MPU6050 not found at 0x68");
     Serial.println("If device found at 0x69, change MPU=0x69 in code");
@@ -118,9 +189,9 @@ void  setup(){
 
 void  loop(){
   if (ledToggle) {
-    digitalWrite(ledTogglePin, HIGH);
+    digitalWrite(redLedPin, HIGH);
   }else{
-    digitalWrite(ledTogglePin, LOW);
+    digitalWrite(redLedPin, LOW);
   }
   ledToggle = !ledToggle;
 
@@ -136,15 +207,6 @@ void  loop(){
   GyY=Wire.read()<<8|Wire.read();
   GyZ=Wire.read()<<8|Wire.read();
 
-  // Display sensor values
-  // Serial.print("Accel: X="); Serial.print(AcX);
-  // Serial.print(" Y="); Serial.print(AcY);
-  // Serial.print(" Z="); Serial.print(AcZ);
-  // Serial.print(" | Gyro: X="); Serial.print(GyX);
-  // Serial.print(" Y="); Serial.print(GyY);
-  // Serial.print(" Z="); Serial.println(GyZ);
-  // Serial.println();
-
   // Calculate the change from last reading
   int16_t deltaAcX = abs(AcX - lastAcX);
   int16_t deltaAcY = abs(AcY - lastAcY);
@@ -152,42 +214,31 @@ void  loop(){
   int16_t deltaGyX = abs(GyX - lastGyX);
   int16_t deltaGyY = abs(GyY - lastGyY);
   int16_t deltaGyZ = abs(GyZ - lastGyZ);
-  
-  // Check if motion detected
-  bool motionDetected = (deltaAcX > ACCEL_THRESHOLD ||
-                         deltaAcY > ACCEL_THRESHOLD ||
-                         deltaAcZ > ACCEL_THRESHOLD ||
-                         deltaGyX > GYRO_THRESHOLD ||
-                         deltaGyY > GYRO_THRESHOLD ||
-                         deltaGyZ > GYRO_THRESHOLD);
-
-  if (motionDetected) {
-    Serial.print("*** MOTION DETECTED *** ");
-    digitalWrite(ledPin, HIGH);
-  } else {
-    Serial.print("--- Stationary --- ");
-    digitalWrite(ledPin, LOW);
-  }
-
 
   // Create JSON document
   JsonDocument doc;
-
+  String rand = String(random());
   // Add sensor data to JSON
   doc["sensor_id"] = SENSOR_ID;
   doc["event_id"] = String(random());
   doc["raw_acx"] = AcX;
   doc["raw_acy"] = AcY;
   doc["raw_acz"] = AcZ;
-  doc["raw_gcx"] = GyX;
-  doc["raw_gcy"] = GyY;
-  doc["raw_gcz"] = GyZ;
+  doc["raw_gyx"] = GyX;
+  doc["raw_gyy"] = GyY;
+  doc["raw_gyz"] = GyZ;
   doc["delta_acx"] = deltaAcX;
   doc["delta_acy"] = deltaAcY;
   doc["delta_acz"] = deltaAcZ;
-  doc["delta_gcx"] = deltaGyX;
-  doc["delta_gcy"] = deltaGyY;
-  doc["delta_gcz"] = deltaGyZ;
+  doc["delta_gyx"] = deltaGyX;
+  doc["delta_gyy"] = deltaGyY;
+  doc["delta_gyz"] = deltaGyZ;
+  doc["baseline_acx"] = baselineAcX;
+  doc["baseline_acy"] = baselineAcY;
+  doc["baseline_acz"] = baselineAcZ;
+  doc["baseline_gyx"] = baselineGyX;
+  doc["baseline_gyy"] = baselineGyY;
+  doc["baseline_gyz"] = baselineGyZ;
 
   // Serialize JSON to string
   String jsonPayload;
@@ -199,7 +250,10 @@ void  loop(){
 
   // Send POST request (uncomment when WiFi is enabled)
   
-  Serial.println("\nMaking POST request...");
+  Serial.print("\nMaking POST request (");
+  Serial.print(rand);
+  Serial.print(") ...\n");
+
   client.beginRequest();
   client.post("/submit"); // Replace with your actual endpoint
   client.sendHeader("Content-Type", "application/json");
@@ -216,16 +270,6 @@ void  loop(){
   // Serial.println(statusCode);
   // Serial.print("Response: ");
   // Serial.println(response);
-  
-
-  // Display sensor values
-  // Serial.print("Accel: X="); Serial.print(AcX);
-  // Serial.print(" Y="); Serial.print(AcY);
-  // Serial.print(" Z="); Serial.print(AcZ);
-  // Serial.print(" | Gyro: X="); Serial.print(GyX);
-  // Serial.print(" Y="); Serial.print(GyY);
-  // Serial.print(" Z="); Serial.println(GyZ);
-  // Serial.println();
 
   // Update last readings
   lastAcX = AcX;
@@ -237,137 +281,4 @@ void  loop(){
 
   delay(200);
 
-  // Wire.beginTransmission(MPUPin);
-  // Wire.write(0x3B);
-  // Wire.endTransmission(false);
-  // Wire.requestFrom(MPUPin,14,true);
-  // AcX=Wire.read()<<8|Wire.read();
-  // AcY=Wire.read()<<8|Wire.read();
-  // AcZ=Wire.read()<<8|Wire.read();
-  // Tmp=Wire.read()<<8|Wire.read();
-  // GyX=Wire.read()<<8|Wire.read();
-  // GyY=Wire.read()<<8|Wire.read();
-  // GyZ=Wire.read()<<8|Wire.read();
-
-  // // Calculate the change from last reading
-  // int16_t deltaAcX = abs(AcX - lastAcX);
-  // int16_t deltaAcY = abs(AcY - lastAcY);
-  // int16_t deltaAcZ = abs(AcZ - lastAcZ);
-  // int16_t deltaGyX = abs(GyX - lastGyX);
-  // int16_t deltaGyY = abs(GyY - lastGyY);
-  // int16_t deltaGyZ = abs(GyZ - lastGyZ);
-  
-  // // Check if motion detected
-  // bool motionDetected = (deltaAcX > ACCEL_THRESHOLD ||
-  //                        deltaAcY > ACCEL_THRESHOLD ||
-  //                        deltaAcZ > ACCEL_THRESHOLD ||
-  //                        deltaGyX > GYRO_THRESHOLD ||
-  //                        deltaGyY > GYRO_THRESHOLD ||
-  //                        deltaGyZ > GYRO_THRESHOLD);
-
-  // // Store in history (circular buffer)
-  // motionHistory[historyIndex] = motionDetected;
-  // historyIndex = (historyIndex + 1) % 50;
-
-  // // Count motion detections in last 50 readings
-  // int motionCount = 0;
-  // for (int i = 0; i < 50; i++) {
-  //   if (motionHistory[i]) {
-  //     motionCount++;
-  //   }
-  // }
-
-  // // Calculate percentage
-  // int motionPercent = (motionCount * 100) / 50;
-  // int stationaryPercent = 100 - motionPercent;
-
-  // // Update status only if threshold is met
-  // if (motionPercent > MOTION_THRESHOLD_PERCENT) {
-  //   currentStatus = true;  // Change to motion
-  // } else if (stationaryPercent > MOTION_THRESHOLD_PERCENT) {
-  //   currentStatus = false;  // Change to stationary
-  // }
-  // // If neither exceeds 66%, maintain current status
-
-  // // Display motion status based on current status
-  // if (currentStatus) {
-  //   Serial.print("*** MOTION DETECTED *** ");
-  //   digitalWrite(ledPin, HIGH);
-  // } else {
-  //   Serial.print("--- Stationary --- ");
-  //   digitalWrite(ledPin, LOW);
-  // }
-
-  // Serial.print("[");
-  // Serial.print(motionCount);
-  // Serial.print("/50 detections - ");
-  // Serial.print(motionPercent);
-  // Serial.println("%]");
-
-  // // Create JSON document
-  // JsonDocument doc;
-
-  // // Add sensor data to JSON
-  // doc["sensor_id"] = sensorId;
-  // doc["event_id"] = String(random());
-  // doc["raw_acx"] = AcX;
-  // doc["raw_acy"] = AcY;
-  // doc["raw_acz"] = AcZ;
-  // doc["raw_gcx"] = GyX;
-  // doc["raw_gcy"] = GyY;
-  // doc["raw_gcz"] = GyZ;
-  // doc["delta_acx"] = deltaAcX;
-  // doc["delta_acy"] = deltaAcY;
-  // doc["delta_acz"] = deltaAcZ;
-  // doc["delta_gcx"] = deltaGyX;
-  // doc["delta_gcy"] = deltaGyY;
-  // doc["delta_gcz"] = deltaGyZ;
-
-  // // Serialize JSON to string
-  // String jsonPayload;
-  // serializeJson(doc, jsonPayload);
-
-  // // Print JSON for debugging
-  // // Serial.println("\nJSON Payload:");
-  // // Serial.println(jsonPayload);
-
-  // // Send POST request (uncomment when WiFi is enabled)
-  
-  // Serial.println("\nMaking POST request...");
-  // client.beginRequest();
-  // client.post("/submit"); // Replace with your actual endpoint
-  // client.sendHeader("Content-Type", "application/json");
-  // client.sendHeader("Content-Length", jsonPayload.length());
-  // client.beginBody();
-  // client.print(jsonPayload);
-  // client.endRequest();
-
-  // // // Read the response
-  // // int statusCode = client.responseStatusCode();
-  // // String response = client.responseBody();
-
-  // // Serial.print("Status code: ");
-  // // Serial.println(statusCode);
-  // // Serial.print("Response: ");
-  // // Serial.println(response);
-  
-
-  // // Display sensor values
-  // // Serial.print("Accel: X="); Serial.print(AcX);
-  // // Serial.print(" Y="); Serial.print(AcY);
-  // // Serial.print(" Z="); Serial.print(AcZ);
-  // // Serial.print(" | Gyro: X="); Serial.print(GyX);
-  // // Serial.print(" Y="); Serial.print(GyY);
-  // // Serial.print(" Z="); Serial.println(GyZ);
-  // // Serial.println();
-
-  // // Update last readings
-  // lastAcX = AcX;
-  // lastAcY = AcY;
-  // lastAcZ = AcZ;
-  // lastGyX = GyX;
-  // lastGyY = GyY;
-  // lastGyZ = GyZ;
-
-  // delay(200);
 }
