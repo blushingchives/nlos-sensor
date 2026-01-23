@@ -26,7 +26,7 @@ const int MOTION_THRESHOLD_PERCENT = 66;  // 66% threshold for status change
 bool currentStatus = false;  // Current motion status (false = stationary, true = motion)
 bool ledToggle = true;
 const int greenLedPin = 3;
-
+unsigned long lastExecutionTime = 0;
 
 void  setup(){
   Serial.println("Starting...");
@@ -188,14 +188,22 @@ void  setup(){
 }
 
 void  loop(){
-  if (ledToggle) {
-    digitalWrite(redLedPin, HIGH);
-  }else{
-    digitalWrite(redLedPin, LOW);
-  }
-  ledToggle = !ledToggle;
+  const unsigned long interval = 200;  // 200ms interval
+  unsigned long currentTime = millis();
+  unsigned long elapsed = currentTime - lastExecutionTime;
 
-  Wire.beginTransmission(MPUPin);
+  // Only execute if interval has passed
+  if (elapsed >= interval) {
+    lastExecutionTime = currentTime;
+
+    if (ledToggle) {
+      digitalWrite(redLedPin, HIGH);
+    }else{
+      digitalWrite(redLedPin, LOW);
+    }
+    ledToggle = !ledToggle;
+
+    Wire.beginTransmission(MPUPin);
   Wire.write(0x3B);
   Wire.endTransmission(false);
   Wire.requestFrom(MPUPin,14,true);
@@ -271,14 +279,22 @@ void  loop(){
   // Serial.print("Response: ");
   // Serial.println(response);
 
-  // Update last readings
-  lastAcX = AcX;
-  lastAcY = AcY;
-  lastAcZ = AcZ;
-  lastGyX = GyX;
-  lastGyY = GyY;
-  lastGyZ = GyZ;
+    // Update last readings
+    lastAcX = AcX;
+    lastAcY = AcY;
+    lastAcZ = AcZ;
+    lastGyX = GyX;
+    lastGyY = GyY;
+    lastGyZ = GyZ;
+  }
 
-  delay(200);
+  // Calculate remaining time until next execution
+  unsigned long timeToNext = interval - (millis() - lastExecutionTime);
 
+  // Delay for remaining time (with bounds checking)
+  if (timeToNext > 10 && timeToNext < interval) {
+    delay(timeToNext);
+  } else {
+    delay(10);  // Minimum delay to save power
+  }
 }
